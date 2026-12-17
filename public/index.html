@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Service health</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="page">
+    <header class="top">
+      <div>
+        <h1>Service health</h1>
+        <p class="sub" id="subtitle">Loading…</p>
+      </div>
+      <a class="issues-link" href="#data-issues" id="issues-link" hidden></a>
+    </header>
+
+    <section id="attention" class="attention" aria-live="polite"></section>
+
+    <form class="filters" id="filters" aria-label="Filters" onsubmit="return false">
+      <fieldset class="chips" id="service-chips">
+        <legend>Services</legend>
+      </fieldset>
+      <div class="filter-group">
+        <label for="from">From</label>
+        <input type="date" id="from" name="from">
+      </div>
+      <div class="filter-group">
+        <label for="to">To</label>
+        <input type="date" id="to" name="to">
+      </div>
+      <div class="filter-group grow">
+        <label for="q">Search</label>
+        <input type="search" id="q" name="q" placeholder="Service or region, e.g. ap-south" autocomplete="off">
+      </div>
+      <button type="button" class="reset" id="reset">Reset</button>
+    </form>
+
+    <section class="kpis" id="kpis" aria-label="Headline numbers"></section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2 id="chart-title">Daily error rate</h2>
+        <div class="segmented" role="radiogroup" aria-label="Metric" id="metric"></div>
+      </div>
+      <div class="legend" id="legend"></div>
+      <div class="chart-wrap" id="chart-wrap">
+        <svg id="chart" role="img" aria-labelledby="chart-title"></svg>
+        <div class="tooltip" id="tooltip" hidden></div>
+      </div>
+      <p class="note">Shaded columns are weekends; traffic drops by about 40% on them, so trends compare whole weeks.</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Services</h2>
+        <p class="note inline" id="window-note"></p>
+      </div>
+      <div class="table-scroll">
+        <table class="services" id="services-table">
+          <thead>
+            <tr>
+              <th scope="col">Service</th>
+              <th scope="col">Status</th>
+              <th scope="col" class="num">Error rate, last 7d</th>
+              <th scope="col" class="num">p95, last 7d</th>
+              <th scope="col" class="num">Requests</th>
+              <th scope="col" class="num">Spend</th>
+              <th scope="col" class="num">$ per 1M req</th>
+              <th scope="col">Daily error rate</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" id="data-issues">
+      <details id="issues-details">
+        <summary><h2>Data issues handled</h2><span class="note inline" id="issues-summary"></span></summary>
+        <ul class="issues" id="issues-list"></ul>
+      </details>
+    </section>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
