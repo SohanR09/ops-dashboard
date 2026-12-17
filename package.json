@@ -4,9 +4,12 @@
   "private": true,
   "description": "Morning service-health page for an operations lead: small API + one page over 30 days of usage data.",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node src/server.js",
+    "setup-and-start": "node scripts/start.js",
     "test": "node --test"
   }
 }

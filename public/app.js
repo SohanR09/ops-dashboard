@@ -28,6 +28,7 @@ const fmtRange = (a, b) => (a.slice(0, 7) === b.slice(0, 7)
   ? `${fmtDate(a)}–${Number(b.slice(8))}, ${b.slice(0, 4)}`
   : `${fmtDate(a)} – ${fmtDate(b)}, ${b.slice(0, 4)}`);
 const isWeekend = (d) => [0, 6].includes(new Date(d + 'T00:00:00Z').getUTCDay());
+const addDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 
 const METRICS = {
   errorRate: { label: 'Error rate', title: 'Daily error rate', fmt: (v) => pct(v), axis: (v) => `${+(v * 100).toFixed(2)}%` },
@@ -40,6 +41,7 @@ const METRICS = {
 let meta;
 let summary;
 const state = { services: new Set(), from: '', to: '', q: '', metric: 'errorRate' };
+const view = { sort: { key: 'status', dir: 'asc' }, hover: null, pinned: null };
 const colorOf = (s) => `var(--s${(meta.services.indexOf(s) % 8) + 1})`;
 
 function readUrl() {
@@ -67,18 +69,35 @@ async function getJSON(url) {
   return body;
 }
 
+// A row of segmented buttons that behave as one radio group.
+function segmented(container, options, isActive, onPick) {
+  container.replaceChildren(...options.map((o) => el('button', {
+    type: 'button', role: 'radio', 'data-value': o.value,
+    onclick: () => { onPick(o.value); sync(); },
+  }, o.label)));
+  const sync = () => {
+    for (const b of container.querySelectorAll('button')) b.setAttribute('aria-checked', String(isActive(b.dataset.value)));
+  };
+  sync();
+  return sync;
+}
+
 // ---------- boot ----------
+let syncMetric, syncPresets;
 async function init() {
   try {
-    [meta] = await Promise.all([getJSON('/api/meta')]);
+    meta = await getJSON('/api/meta');
   } catch (e) {
     $('#attention').replaceChildren(el('div', { class: 'alert' }, el('h3', {}, `Couldn't load data: ${e.message}`)));
     return;
   }
   readUrl();
-  $('#subtitle').textContent = `${meta.services.length} services · ${fmtRange(meta.range.from, meta.range.to)} · trends compare the last 7 days with the 7 before`;
+  $('#subtitle').textContent = `${meta.services.length} services · ${fmtRange(meta.range.from, meta.range.to)}`;
   buildFilters();
-  buildMetricSwitch();
+  syncMetric = segmented($('#metric'), Object.entries(METRICS).map(([value, m]) => ({ value, label: m.label })),
+    (v) => v === state.metric, (v) => setMetric(v));
+  $('#chart-title').textContent = METRICS[state.metric].title;
+  buildTableHead();
   loadIssues();
   await refresh();
   let t;
@@ -87,22 +106,37 @@ async function init() {
 
 function buildFilters() {
   const chips = $('#service-chips');
-  const allChip = el('label', { class: 'chip' },
+  chips.append(el('label', { class: 'chip' },
     el('input', { type: 'checkbox', id: 'chip-all', onchange: () => { state.services.clear(); syncChips(); refresh(); } }),
-    'All');
-  chips.append(allChip);
+    el('span', { class: 'tick', 'aria-hidden': 'true' }, '✓'), 'All services'));
   for (const s of meta.services) {
     chips.append(el('label', { class: 'chip' },
       el('input', { type: 'checkbox', value: s, onchange: (e) => {
         if (state.services.size === 0) state.services = new Set(meta.services); // start from "all"
         e.target.checked ? state.services.add(s) : state.services.delete(s);
-        if (state.services.size === meta.services.length) state.services.clear();
+        if (state.services.size === meta.services.length || state.services.size === 0) state.services.clear();
         syncChips();
         refresh();
       } }),
+      el('span', { class: 'tick', 'aria-hidden': 'true' }, '✓'),
       el('span', { class: 'key', style: { background: colorOf(s) } }), s));
   }
   syncChips();
+
+  const end = meta.range.to;
+  const presets = [
+    { value: 'all', label: 'All', from: '', to: '' },
+    { value: '14', label: 'Last 14 days', from: addDays(end, -13), to: '' },
+    { value: '7', label: 'Last 7 days', from: addDays(end, -6), to: '' },
+  ];
+  syncPresets = segmented($('#presets'), presets,
+    (v) => { const p = presets.find((x) => x.value === v); return p.from === state.from && p.to === state.to; },
+    (v) => {
+      const p = presets.find((x) => x.value === v);
+      state.from = p.from; state.to = p.to;
+      $('#from').value = state.from; $('#to').value = state.to;
+      refresh();
+    });
 
   for (const id of ['from', 'to']) {
     const input = $('#' + id);
@@ -126,16 +160,20 @@ function syncChips() {
   for (const input of document.querySelectorAll('#service-chips input[value]')) input.checked = all || state.services.has(input.value);
 }
 
-function buildMetricSwitch() {
-  const wrap = $('#metric');
-  for (const [key, m] of Object.entries(METRICS)) {
-    wrap.append(el('button', { type: 'button', role: 'radio', 'data-metric': key, onclick: () => { state.metric = key; syncMetric(); drawChart(); writeUrl(); } }, m.label));
-  }
-  syncMetric();
+function syncControls() {
+  const active = (state.services.size ? 1 : 0) + (state.from || state.to ? 1 : 0) + (state.q ? 1 : 0);
+  const reset = $('#reset');
+  reset.disabled = !active;
+  reset.textContent = active ? `Clear filters (${active})` : 'Clear filters';
+  syncPresets?.();
 }
-function syncMetric() {
-  for (const b of document.querySelectorAll('#metric button')) b.setAttribute('aria-checked', String(b.dataset.metric === state.metric));
-  $('#chart-title').textContent = METRICS[state.metric].title;
+
+function setMetric(v) {
+  state.metric = v;
+  $('#chart-title').textContent = METRICS[v].title;
+  syncMetric?.();
+  drawChart();
+  writeUrl();
 }
 
 function writeUrl() {
@@ -148,15 +186,27 @@ function writeUrl() {
 let inflight = 0;
 async function refresh() {
   writeUrl();
+  syncControls();
   const ticket = ++inflight;
   try {
     const s = await getJSON(`/api/summary?${query()}`);
     if (ticket !== inflight) return; // a newer request superseded this one
     summary = s;
+    if (view.pinned && !summary.services.some((x) => x.service === view.pinned)) view.pinned = null;
     renderAttention(); renderKpis(); drawChart(); renderTable();
   } catch (e) {
     $('#attention').replaceChildren(el('div', { class: 'alert' }, el('h3', {}, e.message)));
   }
+}
+
+function focusOnly(services) {
+  state.services = new Set(services);
+  syncChips();
+  refresh();
+}
+
+function scrollToChart() {
+  $('#chart-card').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
 }
 
 // ---------- attention ----------
@@ -164,27 +214,30 @@ function renderAttention() {
   const box = $('#attention');
   if (summary.empty) return box.replaceChildren();
   if (!summary.compare) {
-    return box.replaceChildren(el('div', { class: 'all-clear neutral' }, 'Pick a range of at least 4 days to see which services are getting worse.'));
+    return box.replaceChildren(el('div', { class: 'banner neutral' }, 'Pick a range of at least 4 days to see which services are getting worse.'));
   }
   if (!summary.alerts.length) {
-    return box.replaceChildren(el('div', { class: 'all-clear' },
-      el('span', { class: 'status ok' }, el('span', { class: 'dot' })),
+    return box.replaceChildren(el('div', { class: 'banner' },
+      el('span', { class: 'status ok bare' }, el('span', { class: 'dot' })),
       `No service in this view is getting worse (${fmtRange(summary.compare.recentFrom, summary.compare.to)} vs the 7 days before).`));
   }
+  const n = summary.compare.days;
   box.replaceChildren(...summary.alerts.map((a) => {
     const share = summary.compare.errorShare.find((x) => x.service === a.service);
     const items = [];
-    if (a.reasons.includes('errors')) items.push(`Error rate ${pct(a.errorRate.recent)} in the last ${summary.compare.days} days, up from ${pct(a.errorRate.prior)} the ${summary.compare.days} before (${times(a.errorRate.ratio)}).`);
-    if (a.reasons.includes('latency')) items.push(`p95 latency ${ms(a.p95.recent)}, up from ${ms(a.p95.prior)} (${times(a.p95.ratio)}).`);
-    if (a.since) items.push(`Above its usual level every day since ${fmtDate(a.since)}.`);
-    if (share && summary.services.length > 1 && share.share >= 0.25) items.push(`${pct(share.share, 0)} of all errors in this view over the last ${summary.compare.days} days came from ${a.service}.`);
+    if (a.reasons.includes('errors')) items.push(['Error rate ', el('b', {}, pct(a.errorRate.recent)), ` in the last ${n} days, up from ${pct(a.errorRate.prior)} (${times(a.errorRate.ratio)}).`]);
+    if (a.reasons.includes('latency')) items.push(['p95 latency ', el('b', {}, ms(a.p95.recent)), `, up from ${ms(a.p95.prior)} (${times(a.p95.ratio)}).`]);
+    if (a.since) items.push([`Above its usual level every day since ${fmtDate(a.since)}.`]);
+    if (share && summary.services.length > 1 && share.share >= 0.25) items.push([el('b', {}, pct(share.share, 0)), ` of all errors in this view over the last ${n} days came from ${a.service}.`]);
     const only = state.services.size === 1 && state.services.has(a.service);
     return el('div', { class: `alert ${a.status}` },
       el('div', {},
-        el('h3', {}, el('span', { class: `status ${a.status}` }, el('span', { class: 'dot' })),
+        el('h3', {}, el('span', { class: `status ${a.status} bare` }, el('span', { class: 'dot' })),
           a.status === 'worse' ? `${a.service} is getting worse` : `${a.service}: worth watching`),
-        el('ul', {}, items.map((t) => el('li', {}, t)))),
-      only ? null : el('button', { type: 'button', onclick: () => { state.services = new Set([a.service]); syncChips(); refresh(); } }, `Show only ${a.service}`));
+        el('ul', {}, items.map((parts) => el('li', {}, ...parts)))),
+      only
+        ? el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => focusOnly([]) }, 'Show all services')
+        : el('button', { type: 'button', class: 'btn btn-primary', onclick: () => { focusOnly([a.service]); scrollToChart(); } }, `Investigate ${a.service} →`));
   }));
 }
 
@@ -198,8 +251,14 @@ function delta(recent, prior, { higherIsBad = true, fmt }) {
   return el('span', {}, el('span', { class: cls }, `${up ? '▲' : '▼'} ${Math.abs(change * 100).toFixed(0)}%`), ` from ${fmt(prior)} the week before`);
 }
 
-function tile(label, value, ...detail) {
-  return el('div', { class: 'tile' }, el('div', { class: 'label' }, label), el('div', { class: 'value' }, value), ...detail.filter(Boolean).map((d) => el('div', { class: 'detail' }, d)));
+// A tile is a button when it has an action, so the whole card is one big target.
+function tile({ label, value, details = [], action, onclick, alarm }) {
+  const body = [el('div', { class: 'label' }, label), el('div', { class: 'value' }, value),
+    ...details.filter(Boolean).map((d) => el('div', { class: 'detail' }, d)),
+    action ? el('div', { class: 'action' }, `${action} →`) : null];
+  return onclick
+    ? el('button', { type: 'button', class: `tile${alarm ? ' alarm' : ''}`, onclick }, ...body)
+    : el('div', { class: `tile${alarm ? ' alarm' : ''}` }, ...body);
 }
 
 function renderKpis() {
@@ -207,28 +266,52 @@ function renderKpis() {
   if (summary.empty) return box.replaceChildren(el('div', { class: 'tile empty' }, 'No data matches these filters.'));
   const { totals, compare, services, alerts } = summary;
   const worse = alerts.filter((a) => a.status === 'worse');
+  const names = worse.map((a) => a.service);
   const tiles = [];
 
-  tiles.push(compare
-    ? tile('Getting worse', `${worse.length} of ${services.length}`,
-        worse.length ? worse.map((a) => a.service).join(', ') : 'No service trending worse',
-        alerts.length > worse.length ? `${alerts.length - worse.length} more worth watching` : null)
-    : tile('Getting worse', '—', 'Needs at least 4 days to compare'));
+  if (!compare) tiles.push(tile({ label: 'Getting worse', value: '—', details: ['Needs at least 4 days to compare'] }));
+  else {
+    const showing = state.services.size && names.length && names.every((s) => state.services.has(s)) && state.services.size === names.length;
+    tiles.push(tile({
+      label: 'Getting worse', value: `${worse.length} of ${services.length}`, alarm: worse.length > 0,
+      details: [worse.length ? names.join(', ') : 'No service trending worse',
+        alerts.length > worse.length ? `${alerts.length - worse.length} more worth watching` : null],
+      action: worse.length && !showing ? `Show ${worse.length > 1 ? 'them' : 'it'} only` : null,
+      onclick: worse.length && !showing ? () => { focusOnly(names); scrollToChart(); } : null,
+    }));
+  }
 
   if (compare) {
     const top = compare.errorShare[0];
-    tiles.push(tile(`Error rate, last ${compare.days} days`, pct(compare.errorRate.recent),
-      delta(compare.errorRate.recent, compare.errorRate.prior, { fmt: (v) => pct(v) }),
-      top && services.length > 1 ? `${top.service} accounts for ${pct(top.share, 0)} of errors` : null));
+    tiles.push(tile({
+      label: `Error rate, last ${compare.days} days`, value: pct(compare.errorRate.recent),
+      details: [delta(compare.errorRate.recent, compare.errorRate.prior, { fmt: (v) => pct(v) }),
+        top && services.length > 1 ? `${top.service} accounts for ${pct(top.share, 0)} of errors` : null],
+      action: 'See daily error rate', onclick: () => { setMetric('errorRate'); scrollToChart(); },
+    }));
   } else {
-    tiles.push(tile('Error rate in range', pct(totals.errorRate), `${compact(totals.errors)} errors / ${compact(totals.requests)} requests`));
+    tiles.push(tile({ label: 'Error rate in range', value: pct(totals.errorRate),
+      details: [`${compact(totals.errors)} errors / ${compact(totals.requests)} requests`],
+      action: 'See daily error rate', onclick: () => { setMetric('errorRate'); scrollToChart(); } }));
   }
 
-  tiles.push(tile(`Spend, ${fmtRange(summary.range.from, summary.range.to)}`, usd(totals.cost),
-    compare ? el('span', {}, `${usd(compare.costPerDay.recent)}/day lately · `, delta(compare.costPerDay.recent, compare.costPerDay.prior, { higherIsBad: null, fmt: (v) => `${usd(v)}/day` })) : null,
-    totals.costMissingDays ? `Leaves out ${totals.costMissingDays} record${totals.costMissingDays > 1 ? 's' : ''} with unusable cost (see data issues)` : null));
+  tiles.push(tile({
+    label: `Spend, ${fmtRange(summary.range.from, summary.range.to)}`, value: usd(totals.cost),
+    details: [compare ? el('span', {}, `${usd(compare.costPerDay.recent)}/day lately · `, delta(compare.costPerDay.recent, compare.costPerDay.prior, { higherIsBad: null, fmt: (v) => `${usd(v)}/day` })) : null,
+      totals.costMissingDays ? `Leaves out ${totals.costMissingDays} record${totals.costMissingDays > 1 ? 's' : ''} with unusable cost` : null],
+    action: 'See daily spend', onclick: () => { setMetric('cost'); scrollToChart(); },
+  }));
 
   box.replaceChildren(...tiles);
+}
+
+// ---------- highlight one service across chart, legend, tooltip ----------
+function applyHighlight() {
+  const target = view.hover ?? view.pinned;
+  const svg = $('#chart');
+  svg.classList.toggle('has-focus', !!target);
+  for (const p of svg.querySelectorAll('path.line')) p.classList.toggle('focused', p.dataset.service === target);
+  for (const b of document.querySelectorAll('#legend button')) b.setAttribute('aria-pressed', String(b.dataset.service === view.pinned));
 }
 
 // ---------- chart ----------
@@ -259,8 +342,8 @@ function drawChart() {
     .sort((a, b) => meta.services.indexOf(a.service) - meta.services.indexOf(b.service));
   const direct = series.length <= 4;
 
-  const W = svg.clientWidth || 800, H = 300;
-  const m = { top: 12, right: direct ? 96 : 16, bottom: 26, left: 58 };
+  const W = svg.clientWidth || 800, H = 320;
+  const m = { top: 12, right: direct ? 100 : 16, bottom: 26, left: 58 };
   const iw = W - m.left - m.right, ih = H - m.top - m.bottom;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
 
@@ -270,17 +353,14 @@ function drawChart() {
   const y = (v) => m.top + ih - (v / max) * ih;
 
   const nodes = [];
-  // weekend bands
   dates.forEach((d, i) => {
     if (isWeekend(d)) nodes.push(el('svg:rect', { x: x(i) - step / 2, y: m.top, width: Math.max(step, 2), height: ih, fill: 'var(--weekend)' }));
   });
-  // grid + y labels
   for (let k = 0; k * tick <= max + 1e-9; k++) {
     const v = k * tick;
-    nodes.push(el('svg:line', { x1: m.left, x2: m.left + iw, y1: y(v), y2: y(v), stroke: k === 0 ? 'var(--border)' : 'var(--grid)' }));
+    nodes.push(el('svg:line', { x1: m.left, x2: m.left + iw, y1: y(v), y2: y(v), stroke: k === 0 ? 'var(--border-strong)' : 'var(--grid)' }));
     nodes.push(el('svg:text', { x: m.left - 8, y: y(v) + 4, 'text-anchor': 'end' }, metric.axis(v)));
   }
-  // x labels
   const every = Math.max(1, Math.ceil(dates.length / Math.max(2, Math.floor(iw / 70))));
   dates.forEach((d, i) => {
     if (i % every === 0) nodes.push(el('svg:text', { x: x(i), y: H - 6, 'text-anchor': 'middle' }, fmtDate(d)));
@@ -293,13 +373,11 @@ function drawChart() {
       dStr += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
       pen = true;
     });
-    nodes.push(el('svg:path', { d: dStr, fill: 'none', stroke: colorOf(s.service), 'stroke-width': s.status === 'worse' ? 2.5 : 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
-    // isolated points (a value with gaps on both sides) would be invisible as a path
+    nodes.push(el('svg:path', { class: 'line', 'data-service': s.service, d: dStr, fill: 'none', stroke: colorOf(s.service), 'stroke-width': s.status === 'worse' ? 2.5 : 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
     s.values.forEach((v, i) => {
       if (v != null && s.values[i - 1] == null && s.values[i + 1] == null) nodes.push(el('svg:circle', { cx: x(i), cy: y(v), r: 3, fill: colorOf(s.service) }));
     });
   }
-  // direct labels at line ends, nudged apart
   if (direct) {
     const ends = series.map((s) => {
       const i = s.values.findLastIndex((v) => v != null);
@@ -309,28 +387,29 @@ function drawChart() {
     for (const e of ends) nodes.push(el('svg:text', { class: 'direct', x: x(e.i) + 8, y: e.y + 4 }, e.s.service));
   }
 
-  const hair = el('svg:line', { y1: m.top, y2: m.top + ih, stroke: 'var(--text-secondary)', 'stroke-width': 1, visibility: 'hidden' });
+  const hair = el('svg:line', { y1: m.top, y2: m.top + ih, stroke: 'var(--text-secondary)', 'stroke-width': 1, 'stroke-dasharray': '3 3', visibility: 'hidden' });
   const dots = el('svg:g', {});
-  const overlay = el('svg:rect', { x: m.left - step / 2, y: m.top, width: iw + step, height: ih, fill: 'transparent', tabindex: 0, 'aria-label': 'Chart: move pointer or use arrow keys for daily values' });
+  const overlay = el('svg:rect', { x: m.left - step / 2, y: m.top, width: iw + step, height: ih, fill: 'transparent', tabindex: 0, 'aria-label': 'Chart: use left and right arrow keys to read daily values' });
   nodes.push(hair, dots, overlay);
   svg.replaceChildren(...nodes);
 
   let current = -1;
   const show = (i) => {
     current = i;
+    const target = view.hover ?? view.pinned;
     hair.setAttribute('x1', x(i)); hair.setAttribute('x2', x(i)); hair.setAttribute('visibility', 'visible');
     dots.replaceChildren(...series.filter((s) => s.values[i] != null).map((s) =>
-      el('svg:circle', { cx: x(i), cy: y(s.values[i]), r: 4, fill: colorOf(s.service), stroke: 'var(--surface-1)', 'stroke-width': 2 })));
+      el('svg:circle', { cx: x(i), cy: y(s.values[i]), r: 4.5, fill: colorOf(s.service), stroke: 'var(--surface-1)', 'stroke-width': 2 })));
     const rows = series.map((s) => ({ s, v: s.values[i] })).sort((a, b) => (b.v ?? -1) - (a.v ?? -1));
     tip.replaceChildren(
-      el('div', { class: 't-date' }, `${fmtDate(dates[i])}${isWeekend(dates[i]) ? ' (weekend)' : ''}`),
-      ...rows.map(({ s, v }) => el('div', { class: 't-row' },
+      el('div', { class: 't-date' }, `${fmtDate(dates[i])}${isWeekend(dates[i]) ? ' · weekend' : ''}`),
+      ...rows.map(({ s, v }) => el('div', { class: `t-row${s.service === target ? ' focused' : ''}` },
         el('span', { class: 'key', style: { background: colorOf(s.service) } }), el('b', {}, v == null ? 'no data' : metric.fmt(v)), el('span', {}, s.service))));
     tip.hidden = false;
     const wrapW = $('#chart-wrap').clientWidth;
     const tw = tip.offsetWidth;
     const px = (x(i) / W) * wrapW;
-    tip.style.left = `${px + 14 + tw > wrapW ? px - tw - 14 : px + 14}px`;
+    tip.style.left = `${px + 16 + tw > wrapW ? px - tw - 16 : px + 16}px`;
     tip.style.top = `${m.top}px`;
   };
   const hide = () => { tip.hidden = true; hair.setAttribute('visibility', 'hidden'); dots.replaceChildren(); current = -1; };
@@ -342,16 +421,57 @@ function drawChart() {
   overlay.addEventListener('pointerleave', hide);
   overlay.addEventListener('blur', hide);
   overlay.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowRight') show(Math.min(dates.length - 1, current + 1));
-    else if (e.key === 'ArrowLeft') show(Math.max(0, current < 0 ? dates.length - 1 : current - 1));
+    if (e.key === 'ArrowRight') { e.preventDefault(); show(Math.min(dates.length - 1, current + 1)); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); show(Math.max(0, current < 0 ? dates.length - 1 : current - 1)); }
     else if (e.key === 'Escape') hide();
   });
 
-  legend.replaceChildren(...(series.length >= 2 ? series.map((s) =>
-    el('span', {}, el('span', { class: 'key', style: { background: colorOf(s.service) } }), s.service)) : []));
+  // Legend: hover or focus a name to highlight its line; click to keep it highlighted.
+  legend.replaceChildren(...(series.length >= 2 ? series.map((s) => el('button', {
+    type: 'button', 'data-service': s.service, 'aria-pressed': 'false', title: 'Click to keep this line highlighted',
+    onpointerenter: () => { view.hover = s.service; applyHighlight(); },
+    onpointerleave: () => { view.hover = null; applyHighlight(); },
+    onfocus: () => { view.hover = s.service; applyHighlight(); },
+    onblur: () => { view.hover = null; applyHighlight(); },
+    onclick: () => { view.pinned = view.pinned === s.service ? null : s.service; applyHighlight(); },
+  }, el('span', { class: 'key', style: { background: colorOf(s.service) } }), s.service)) : []));
+  applyHighlight();
 }
 
 // ---------- table ----------
+const STATUS_RANK = { worse: 0, watch: 1, ok: 2 };
+const COLUMNS = [
+  { key: 'service', label: 'Service', get: (s) => s.service, text: true },
+  { key: 'status', label: 'Status', get: (s) => STATUS_RANK[s.status] * 1e9 - s.cost, text: true },
+  { key: 'errorRate', label: 'Error rate, 7d', num: true, get: (s) => (summary.compare ? s.recent.errorRate : s.errorRate) },
+  { key: 'p95', label: 'p95, 7d', num: true, get: (s) => (summary.compare ? s.recent.p95 : s.p95Median) },
+  { key: 'requests', label: 'Requests', num: true, get: (s) => s.requests },
+  { key: 'cost', label: 'Spend', num: true, get: (s) => s.cost },
+  { key: 'costPerMillion', label: '$ per 1M req', num: true, get: (s) => s.costPerMillion },
+  { key: 'trend', label: 'Daily error rate' },
+  { key: 'action', label: '' },
+];
+
+function buildTableHead() {
+  $('#table-head').replaceChildren(...COLUMNS.map((c) => {
+    if (!c.get) return el('th', { scope: 'col' }, c.label ? el('span', { class: 'plain' }, c.label) : el('span', { class: 'sr-only' }));
+    return el('th', { scope: 'col', class: c.num ? 'num' : null, 'data-key': c.key },
+      el('button', { type: 'button', title: `Sort by ${c.label.toLowerCase()}`, onclick: () => {
+        const same = view.sort.key === c.key;
+        view.sort = { key: c.key, dir: same ? (view.sort.dir === 'asc' ? 'desc' : 'asc') : (c.text ? 'asc' : 'desc') };
+        renderTable();
+      } }, c.label, el('span', { class: 'arrow', 'aria-hidden': 'true' }, '↕')));
+  }));
+}
+
+function syncTableHead() {
+  for (const th of document.querySelectorAll('#table-head th[data-key]')) {
+    const on = th.dataset.key === view.sort.key;
+    if (on) th.setAttribute('aria-sort', view.sort.dir === 'asc' ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort');
+    th.querySelector('.arrow').textContent = on ? (view.sort.dir === 'asc' ? '↑' : '↓') : '↕';
+  }
+}
+
 function sparkline(values, max, status) {
   const w = 110, h = 26, n = values.length;
   const pts = values.map((v, i) => (v == null ? null : `${((i / Math.max(1, n - 1)) * (w - 2) + 1).toFixed(1)},${(h - 2 - (v / (max || 1)) * (h - 4)).toFixed(1)}`));
@@ -371,33 +491,47 @@ function was(recent, prior, fmt) {
 function renderTable() {
   const tbody = $('#services-table tbody');
   const c = summary.compare;
+  syncTableHead();
   $('#window-note').textContent = c
-    ? `"Last 7d" is ${fmtRange(c.recentFrom, c.to)}, compared with ${fmtRange(c.priorFrom, c.priorTo)}. Click a row to focus on that service.`
-    : '';
-  if (summary.empty) return tbody.replaceChildren(el('tr', {}, el('td', { colspan: 8, class: 'empty' }, 'No data matches these filters.')));
+    ? `"7d" is ${fmtRange(c.recentFrom, c.to)}, compared with ${fmtRange(c.priorFrom, c.priorTo)}. Click a column to sort, a row to focus.`
+    : 'Click a column to sort, a row to focus.';
+  if (summary.empty) return tbody.replaceChildren(el('tr', {}, el('td', { colspan: COLUMNS.length, class: 'empty' }, 'No data matches these filters.')));
+
+  const col = COLUMNS.find((x) => x.key === view.sort.key);
+  const dir = view.sort.dir === 'asc' ? 1 : -1;
+  const rows = [...summary.services].sort((a, b) => {
+    const va = col.get(a), vb = col.get(b);
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    return (typeof va === 'string' ? va.localeCompare(vb) : va - vb) * dir;
+  });
+
   const sparkMax = Math.max(...summary.services.flatMap((s) => s.series.map((p) => p.errorRate ?? 0)));
   const label = { worse: 'Getting worse', watch: 'Watch', ok: 'Steady' };
-  tbody.replaceChildren(...summary.services.map((s) => el('tr', {
-    tabindex: 0,
-    onclick: () => focusService(s.service),
-    onkeydown: (e) => { if (e.key === 'Enter') focusService(s.service); },
-  },
-    el('td', {}, el('div', { class: 'svc' }, el('span', { class: 'key', style: { background: colorOf(s.service) } }), s.service), el('span', { class: 'region' }, s.region)),
-    el('td', {}, c ? el('span', { class: `status ${s.status}` }, el('span', { class: 'dot' }), label[s.status]) : '—'),
-    el('td', { class: 'num' }, c ? was(s.recent.errorRate, s.prior.errorRate, (v) => pct(v)) : pct(s.errorRate)),
-    el('td', { class: 'num' }, c ? was(s.recent.p95, s.prior.p95, ms) : ms(s.p95Median)),
-    el('td', { class: 'num' }, compact(s.requests)),
-    el('td', { class: 'num' }, usd(s.cost)),
-    el('td', { class: 'num' }, usd(s.costPerMillion)),
-    el('td', {}, sparkline(s.series.map((p) => p.errorRate), sparkMax, s.status)),
-  )));
-}
-
-function focusService(s) {
-  const only = state.services.size === 1 && state.services.has(s);
-  state.services = only ? new Set() : new Set([s]);
-  syncChips();
-  refresh();
+  const onlyOne = state.services.size === 1 ? [...state.services][0] : null;
+  tbody.replaceChildren(...rows.map((s) => {
+    const selected = onlyOne === s.service;
+    const toggle = () => focusOnly(selected ? [] : [s.service]);
+    return el('tr', {
+      tabindex: 0, class: selected ? 'selected' : null, 'aria-label': `${s.service}: ${selected ? 'show all services' : 'focus on this service'}`,
+      onclick: toggle,
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } },
+      onpointerenter: () => { view.hover = s.service; applyHighlight(); },
+      onpointerleave: () => { view.hover = null; applyHighlight(); },
+    },
+      el('td', {}, el('div', { class: 'svc' }, el('span', { class: 'key', style: { background: colorOf(s.service) } }), s.service), el('span', { class: 'region' }, s.region)),
+      el('td', {}, c ? el('span', { class: `status ${s.status}` }, el('span', { class: 'dot' }), label[s.status]) : '—'),
+      el('td', { class: 'num' }, c ? was(s.recent.errorRate, s.prior.errorRate, (v) => pct(v)) : pct(s.errorRate)),
+      el('td', { class: 'num' }, c ? was(s.recent.p95, s.prior.p95, ms) : ms(s.p95Median)),
+      el('td', { class: 'num' }, compact(s.requests)),
+      el('td', { class: 'num' }, usd(s.cost)),
+      el('td', { class: 'num' }, usd(s.costPerMillion)),
+      el('td', {}, sparkline(s.series.map((p) => p.errorRate), sparkMax, s.status)),
+      el('td', { class: 'num' }, el('button', {
+        type: 'button', class: 'btn btn-secondary btn-small', tabindex: -1,
+        onclick: (e) => { e.stopPropagation(); toggle(); },
+      }, selected ? 'Show all' : 'Focus →')));
+  }));
 }
 
 // ---------- data issues ----------
@@ -405,8 +539,11 @@ async function loadIssues() {
   const { issues } = await getJSON('/api/issues');
   const link = $('#issues-link');
   link.hidden = !issues.length;
-  link.textContent = `${issues.length} data issues handled`;
-  link.addEventListener('click', () => { $('#issues-details').open = true; });
+  link.textContent = `⚠ ${issues.length} data issues handled`;
+  link.addEventListener('click', () => {
+    $('#issues-details').open = true;
+    $('#data-issues').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   const counts = issues.reduce((m, i) => ({ ...m, [i.action]: (m[i.action] ?? 0) + 1 }), {});
   $('#issues-summary').textContent = Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(' · ');
   $('#issues-list').replaceChildren(...issues.map((i) => el('li', {},

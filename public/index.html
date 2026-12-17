@@ -8,40 +8,58 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <main class="page">
-    <header class="top">
-      <div>
-        <h1>Service health</h1>
-        <p class="sub" id="subtitle">Loading…</p>
+  <header class="appbar">
+    <div class="appbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1>Service health</h1>
+          <p class="sub" id="subtitle">Loading…</p>
+        </div>
       </div>
-      <a class="issues-link" href="#data-issues" id="issues-link" hidden></a>
-    </header>
+      <div class="appbar-actions">
+        <button type="button" class="btn btn-ghost" id="issues-link" hidden></button>
+      </div>
+    </div>
+  </header>
 
+  <main class="page">
     <section id="attention" class="attention" aria-live="polite"></section>
 
-    <form class="filters" id="filters" aria-label="Filters" onsubmit="return false">
-      <fieldset class="chips" id="service-chips">
-        <legend>Services</legend>
-      </fieldset>
-      <div class="filter-group">
-        <label for="from">From</label>
-        <input type="date" id="from" name="from">
+    <form class="card filters" id="filters" aria-label="Filters" onsubmit="return false">
+      <div class="filters-row">
+        <fieldset class="chips" id="service-chips">
+          <legend>Services <span class="hint">click to show or hide</span></legend>
+        </fieldset>
       </div>
-      <div class="filter-group">
-        <label for="to">To</label>
-        <input type="date" id="to" name="to">
+      <div class="filters-row">
+        <div class="filter-group">
+          <span class="field-label" id="period-label">Period</span>
+          <div class="segmented" role="radiogroup" aria-labelledby="period-label" id="presets"></div>
+        </div>
+        <div class="filter-group">
+          <label class="field-label" for="from">From</label>
+          <input type="date" id="from" name="from">
+        </div>
+        <div class="filter-group">
+          <label class="field-label" for="to">To</label>
+          <input type="date" id="to" name="to">
+        </div>
+        <div class="filter-group grow">
+          <label class="field-label" for="q">Search</label>
+          <div class="search">
+            <span class="search-icon" aria-hidden="true">⌕</span>
+            <input type="search" id="q" name="q" placeholder="Service or region, e.g. ap-south" autocomplete="off">
+          </div>
+        </div>
+        <button type="button" class="btn btn-secondary" id="reset">Clear filters</button>
       </div>
-      <div class="filter-group grow">
-        <label for="q">Search</label>
-        <input type="search" id="q" name="q" placeholder="Service or region, e.g. ap-south" autocomplete="off">
-      </div>
-      <button type="button" class="reset" id="reset">Reset</button>
     </form>
 
     <section class="kpis" id="kpis" aria-label="Headline numbers"></section>
 
-    <section class="panel">
-      <div class="panel-head">
+    <section class="card" id="chart-card">
+      <div class="card-head">
         <h2 id="chart-title">Daily error rate</h2>
         <div class="segmented" role="radiogroup" aria-label="Metric" id="metric"></div>
       </div>
@@ -50,36 +68,25 @@
         <svg id="chart" role="img" aria-labelledby="chart-title"></svg>
         <div class="tooltip" id="tooltip" hidden></div>
       </div>
-      <p class="note">Shaded columns are weekends; traffic drops by about 40% on them, so trends compare whole weeks.</p>
+      <p class="note">Shaded columns are weekends; traffic drops by about 40% on them, so trends compare whole weeks. Hover the chart, or click it and use ← →, to read each day.</p>
     </section>
 
-    <section class="panel">
-      <div class="panel-head">
+    <section class="card">
+      <div class="card-head">
         <h2>Services</h2>
         <p class="note inline" id="window-note"></p>
       </div>
       <div class="table-scroll">
         <table class="services" id="services-table">
-          <thead>
-            <tr>
-              <th scope="col">Service</th>
-              <th scope="col">Status</th>
-              <th scope="col" class="num">Error rate, last 7d</th>
-              <th scope="col" class="num">p95, last 7d</th>
-              <th scope="col" class="num">Requests</th>
-              <th scope="col" class="num">Spend</th>
-              <th scope="col" class="num">$ per 1M req</th>
-              <th scope="col">Daily error rate</th>
-            </tr>
-          </thead>
+          <thead><tr id="table-head"></tr></thead>
           <tbody></tbody>
         </table>
       </div>
     </section>
 
-    <section class="panel" id="data-issues">
-      <details id="issues-details">
-        <summary><h2>Data issues handled</h2><span class="note inline" id="issues-summary"></span></summary>
+    <section class="card" id="data-issues">
+      <details id="issues-details" open>
+        <summary><span class="chev" aria-hidden="true"></span><h2>Data issues handled</h2><span class="note inline" id="issues-summary"></span></summary>
         <ul class="issues" id="issues-list"></ul>
       </details>
     </section>

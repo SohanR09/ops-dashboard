@@ -45,3 +45,8 @@ test('serves the page, and not files outside public/', async () => {
   assert.equal((await get('/..%2Fsrc%2Fserver.js')).status, 404);
   assert.equal((await get('/api/nope')).status, 404);
 });
+
+test('a malformed URL gets a 404 instead of crashing the server', async () => {
+  assert.equal((await get('/%E0')).status, 404);
+  assert.equal((await get('/api/meta')).status, 200); // still up
+});
